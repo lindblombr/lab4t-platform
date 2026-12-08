@@ -58,7 +58,7 @@ introduce them; planned shape:
 | `AGENTS.md` | This file |
 | `clusters/dev/` | Flux GitOps source for kiac-dev — HelmReleases + app config land here at M2 (skeleton for now) |
 | `.github/workflows/` | M3+: reusable publish workflow + PR-check workflows |
-| `scripts/` | M1+: registry bootstrap, runner registration |
+| `scripts/registry/run-zot.sh` | Registry container manager (M1, decisions 19–20): `seed-secrets`, `render`, `run`, `boot-start` (LaunchAgent entry), `stop`, `status`, `logs`. Runs on Bigmac. Runner-registration scripts land at M3. |
 | `docs/` | M1+: runbooks (registry setup, backup/prune, break-glass) |
 
 ## Known pitfalls

@@ -65,7 +65,7 @@ its natural credential style).
 
 | ID | Level | Requirement |
 |---|---|---|
-| AUTH-1 | MUST | The web UI (zot's zui, if shipped by the pinned build — else the API surface) is protected by zot-native OIDC (`openid`) against Google — the fleet's existing IdP, same provider Macaddy uses. A dedicated Google OAuth client (or an added redirect URI on the fleet's client) is registered for the registry's redirect URI — verified pattern from zot source: `<externalURL>/zot/auth/callback/<provider>`, e.g. `https://registry.lab4t.xyz/zot/auth/callback/google`, plus the `:8443` port variant if the browser uses one; zot's `http.externalURL` must equal the origin the browser sees; the client secret lives in zot's local config on Bigmac (outside any repo, SAFETY-2). Unauthenticated browser access to the UI yields the SSO redirect, never content. Verified: anonymous browser → Google SSO; SSO success admits only identities covered by the accessControl admin policy (AUTH-3). |
+| AUTH-1 | MUST | The web UI (zot's zui, if shipped by the pinned build — else the API surface) is protected by zot-native OIDC (`openid`) against Google — the fleet's existing IdP, same provider Macaddy uses. A dedicated Google OAuth client (or an added redirect URI on the fleet's client) is registered for the registry's redirect URI — verified pattern from zot source: `<externalURL>/zot/auth/callback/<provider>`, e.g. `https://registry.lab4t.xyz/zot/auth/callback/google`, plus the `:8443` port variant if the browser uses one; zot's `http.externalURL` must equal the origin the browser sees; the client credentials are stored in Bigmac's login **Keychain** (account `zot-registry`, services `lab4t-zot-google-client-id` / `lab4t-zot-google-client-secret`) and rendered into zot's local config (0600, outside any repo) by `scripts/registry/run-zot.sh` at start (decision 20; SAFETY-2/AUTH-6). Unauthenticated browser access to the UI yields the SSO redirect, never content. Verified: anonymous browser → Google SSO; SSO success admits only identities covered by the accessControl admin policy (AUTH-3). |
 | AUTH-2 | MUST | Machine clients authenticate with **zot API keys** created from the SSO-authenticated UI. API keys work as Basic credentials for `container registry login`, `podman login`, and as containerd/kubelet pull secrets (`imagePullSecrets`) for node pulls that require auth. Keys are per-purpose named (e.g. `ci-runner`, `air-dev`), revocable, and never committed. Verified: push with an API key succeeds; anonymous push is rejected 401; a revoked key is rejected. |
 | AUTH-3 | MUST | `accessControl` policies are per-repository: public-content repos (`lab4t-web/**`, `gameslop/**` — images whose content is already public) allow `anonymousPolicy: [read]`; all other repos require authentication for read; `create`/`update` everywhere require an authenticated user/key granted that action. Admin UI/API access is limited to the owner's identity (adminPolicy). Verified: anonymous pull of a lab4t-web image succeeds from a node; anonymous pull of an internal repo fails; anonymous push fails on every repo. |
 | AUTH-4 | SHOULD | Secret-less CI: the publish workflow authenticates with GitHub OIDC **workload identity** (zot `bearer.oidc`, issuer `https://token.actions.githubusercontent.com`, audience per zot docs), with CEL claim mapping restricting pushes to `lindblombr/<project>` repos at `refs/heads/main`. No stored registry credential exists in any pipeline. Verified: recorded run pushing with an `id-token: write` job credential and zero registry secrets referenced. Fallback when a client cannot present the exchanged credential (see M1/M3 verification): AUTH-2 API key stored as an encrypted secret — supported, not deprecated. |
@@ -286,6 +286,29 @@ its natural credential style).
     release binary + launchd (decision 18's vehicle — retained as the
     documented fallback if virtiofs I/O or boot-time runtime readiness bites);
     Docker/Compose (no compose implementation; docker install rejected).
+20. **Google OAuth client credentials: Bigmac login Keychain is the store of
+    record; `scripts/registry/run-zot.sh` renders the zot config** (2026-12-07)
+    — user design call. The run script (added with this change) reads
+    `lab4t-zot-google-client-id` / `lab4t-zot-google-client-secret` (account
+    `zot-registry`) via `security find-generic-password` and renders
+    `~/zot/config/zot.json` (0600, outside any repo) before (re)creating the
+    container; secrets never appear in argv, logs, or the repo (AUTH-6) —
+    verified: render-path test with scratch credentials showed the secret in
+    the 0600 file and absent from stdout/stderr. `seed-secrets` writes them
+    interactively (prompt, not argv). Without credentials, `run` refuses
+    unless `--allow-anonymous`, which renders a loopback-only bootstrap
+    config (anonymous read of public repos + `tmp/**` playground) and warns
+    that no Macaddy vhost may be created until the auth chain is live (REG-8).
+    Mirrors the Macaddy A-7 pattern (keychain refs, fail-closed). Config
+    stanza shapes verified against zot `main` source: `apikey` is a bool,
+    `sessionKeysFile` persists UI session keys into the mounted config dir,
+    `openid.providers.google` carries `clientid`/`clientsecret`/`claimMapping`
+    (username := email so accessControl identities are human-readable).
+    Rejected: secrets in a plain on-disk file as the store of record (no
+    rotation story, backup leakage), secrets in the repo (SAFETY-2), zot
+    reading the Keychain directly (zot runs inside a Linux VM — the macOS
+    Keychain is unreachable from the container; render-at-start is the
+    bridge).
 
 ## 5. Open questions — all resolved (2026-12-07, issue #1 comments)
 
@@ -354,6 +377,18 @@ its natural credential style).
   is `originFromConfig + /zot/auth/callback/<provider>`, where origin prefers
   `http.externalURL` (else scheme://address:port) — the Google Console entry
   must match the browser-visible origin exactly, port included.
+- **Bigmac container CLI + zot config schema (2026-12-07, `--help`/source):**
+  `container run` supports `--name` (name = container ID), `-d/--detach`,
+  `--platform`, `-p [host-ip:]host-port:container-port`, `--mount
+  type=bind,source=…,target=…`; `container list --all --quiet`, `stop`,
+  `delete --force`, `logs -n`, `image pull`. zot `AuthConfig` (config.go):
+  `APIKey` is a **bool**, `SessionKeysFile` a path, `OpenID.Providers` a map
+  of `OpenIDProviderConfig{clientid, clientsecret, claimMapping{username},
+  issuer/discoveryURL/authURL/tokenURL overrides}`, `accessControl.repositories`
+  with `policies`/`defaultPolicy`/`anonymousPolicy`/`adminPolicy` (shapes per
+  repo examples + source). Render-path acceptance run recorded on the Air
+  (bash 3.2, scratch Keychain account): auth + anonymous configs valid JSON,
+  0600, secret absent from stdout/stderr; refusal path exits 1.
 - **Macaddy (mac-gateway) auth facts (from its SPEC.md on Bigmac, 2026-12-07):**
   caddy-security plugin (custom build); A-1 Google/Apple/generic OIDC; A-3
   per-route/per-vhost auth `none|oidc|oauth2` with 401-for-API-routes
