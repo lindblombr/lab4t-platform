@@ -58,7 +58,7 @@ introduce them; planned shape:
 | `AGENTS.md` | This file |
 | `clusters/dev/` | Flux GitOps source for kiac-dev — HelmReleases + app config land here at M2 (skeleton for now) |
 | `.github/workflows/` | M3+: reusable publish workflow + PR-check workflows |
-| `scripts/` | M1+: registry bootstrap, runner registration |
+| `scripts/registry/run-zot.sh` | Registry container manager (M1, decisions 19–20): `seed-secrets`, `render`, `run`, `boot-start` (LaunchAgent entry), `stop`, `status`, `logs`. Runs on Bigmac. Runner-registration scripts land at M3. |
 | `docs/` | M1+: runbooks (registry setup, backup/prune, break-glass) |
 
 ## Known pitfalls
@@ -67,9 +67,15 @@ introduce them; planned shape:
   Authoritative zot material: the GitHub repo's `examples/` dir (configs +
   READMEs, including combined auth and OIDC workload identity). See SPEC
   Appendix A.
+- **brew's `zot` is NOT the registry** — the homebrew formula `zot` is an
+  unrelated coding-agent harness (zot.sh). The OCI registry (project-zot/zot)
+  has no brew formula and no official tap; it runs as an apple/container
+  container from `ghcr.io/project-zot/zot` (digest-pinned, loopback-only port
+  publish, SPEC decisions 18–19). Lesson: verify a formula's identity (desc/
+  homepage), never just its existence.
 - **zot feature parity is a version question** — the auth stanzas
   (`openid`/`apikey`/`bearer.oidc`/`accessControl`) are verified against
-  `main` docs/source, not yet against the brew release. REG-1 gates this at
+  `main` docs/source, not yet against the running image. REG-1 gates this at
   M1; never assume the installed version has them.
 - **Google redirect URIs are origin-exact** — zot builds
   `<externalURL>/zot/auth/callback/<provider>`; a port mismatch (`:8443`) or
