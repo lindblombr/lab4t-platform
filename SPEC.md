@@ -1,6 +1,6 @@
 # lab4t-platform — CI/CD & Delivery Specification
 
-**Version:** 0.3.0 · **Date:** 2026-12-07 · **Status:** active — M0 closed (decisions 1–17, open questions resolved in issue #1); M1 in progress (zot install user-led on Bigmac); no cluster changes yet · **Platform:** lab4t fleet — macOS 27 arm64 (MacBook Air dev host, Mac Studio "Bigmac" build/cluster host), kiac v0.14.0 Kubernetes (kiac-dev, 3 nodes), GitHub (lindblombr)
+**Version:** 0.3.0 · **Date:** 2026-12-07 · **Status:** active — M0 closed (decisions 1–17, open questions resolved in issue #1); M1 in progress (zot install user-led on Bigmac; install vehicle corrected per decision 18); no cluster changes yet · **Platform:** lab4t fleet — macOS 27 arm64 (MacBook Air dev host, Mac Studio "Bigmac" build/cluster host), kiac v0.14.0 Kubernetes (kiac-dev, 3 nodes), GitHub (lindblombr)
 
 ## 1. Vision & scope
 
@@ -48,7 +48,7 @@ GitOps-managed apps (see §2.7).
 
 | ID | Level | Requirement |
 |---|---|---|
-| REG-1 | MUST | A Zot registry (homebrew-core formula, pinned version) runs on Bigmac as a launchd-managed service with htpasswd-era hardening: bound to localhost or the bridge/LAN interface (never 0.0.0.0 on a public interface), TLS terminated at Macaddy, data on Bigmac's data volume. The installed zot version MUST support the `openid`, `apikey`, `bearer.oidc`, and `accessControl` features documented in the project examples (verify against the pinned brew version; build from source if the release lags the docs). Verified: `zot --version`, service survives reboot, config schema accepts the auth stanzas. |
+| REG-1 | MUST | A Zot registry (official GitHub release binary — `project-zot/zot` `zot-darwin-arm64`, version-pinned with sha256 recorded; **no homebrew formula exists** — brew's `zot` is an unrelated coding-agent harness, decision 18) runs on Bigmac as a launchd-managed service: bound to localhost or the bridge/LAN interface (never 0.0.0.0 on a public interface), TLS terminated at Macaddy, data on Bigmac's data volume, binaries in a dedicated directory outside brew's prefix (no PATH collision). The installed version MUST support the `openid`, `apikey`, `bearer.oidc`, and `accessControl` features documented in the project examples — feature-parity probe against the actual binary before any config is written (full build preferred over `-minimal` unless parity is demonstrated on the minimal). Verified: `zot --version`, service survives reboot, config schema accepts the auth stanzas. |
 | REG-2 | MUST | The registry is reachable at `registry.lab4t.xyz` over TLS (LE cert via Macaddy) from kiac node containerd, from fleet Macs on the LAN, and — with the AUTH chain active — from off-LAN clients. Node-side name resolution points at the Mac's edge directly (bridge/LAN override), not through router hairpin. Verified: a test image pushed from Bigmac is pulled by a pod scheduled on **each** of the 3 nodes, and the same pull succeeds from the Air off-LAN with valid credentials. |
 | REG-3 | MUST | Bigmac can build and push with the native toolchain: `container build` (Containerfile, `linux/arm64`) + `container image push` against the registry, authenticated per AUTH-2 (API key) or AUTH-4 (OIDC workload identity). Verified: recorded acceptance run producing a digest that a node pulls. |
 | REG-4 | SHOULD | The Air (or any fleet Mac) can push with podman against the same registry. Verified: `podman push` from the Air lands a digest visible via the registry API. |
@@ -131,7 +131,7 @@ its natural credential style).
 | M | Scope | Exit criteria | Status |
 |---|---|---|---|
 | M0 | Decisions locked; repo created (name confirmed); repo populated with SPEC.md, AGENTS.md, `clusters/dev/` skeleton; remaining open questions (§5) resolved | Repo exists, SPEC active, decision log entries 1–17 accepted | DONE 2026-12-07 — repo created public (decision 13); SPEC v0.3.0 + AGENTS.md + skeleton pushed; open questions resolved in issue #1 comments; SPEC activated by the v0.3.0 change set |
-| M1 | Registry live on Bigmac with full auth chain: zot installed (brew, pinned, feature-verified per REG-1), launchd service, Google OAuth client registered, `openid` SSO, API keys issued, accessControl policies per AUTH-3, TLS via Macaddy `registry.lab4t.xyz` vhost, node containerd trust established | REG-1..REG-3 + AUTH-1..AUTH-3, AUTH-6 acceptance runs recorded: SSO login works, API-key push from Bigmac works, anonymous push rejected, anonymous read of `lab4t-web/**` succeeds from a node while an internal repo's anonymous read fails, pulls succeed on all 3 nodes and survive node restart, zui presence (or documented absence) recorded | IN PROGRESS — zot install user-led on Bigmac (2026-12-07, issue #2); remains: REG-1 feature-parity check, zot.json, launchd service, Google redirect URIs, vhost + CNAME (user-owned per decision 17), node resolution, acceptance runs. **Approval gates:** Google Cloud Console OAuth client, Macaddy vhost change (user), launchd service, DNS record (user) |
+| M1 | Registry live on Bigmac with full auth chain: zot installed (pinned GitHub release binary per REG-1/decision 18, feature-verified), launchd service, Google OAuth client registered, `openid` SSO, API keys issued, accessControl policies per AUTH-3, TLS via Macaddy `registry.lab4t.xyz` vhost, node containerd trust established | REG-1..REG-3 + AUTH-1..AUTH-3, AUTH-6 acceptance runs recorded: SSO login works, API-key push from Bigmac works, anonymous push rejected, anonymous read of `lab4t-web/**` succeeds from a node while an internal repo's anonymous read fails, pulls succeed on all 3 nodes and survive node restart, zui presence (or documented absence) recorded | IN PROGRESS — zot install user-led on Bigmac (2026-12-07, issue #2); remains: REG-1 feature-parity check, zot.json, launchd service, Google redirect URIs, vhost + CNAME (user-owned per decision 17), node resolution, acceptance runs. **Approval gates:** Google Cloud Console OAuth client, Macaddy vhost change (user), launchd service, DNS record (user) |
 | M2 | Flux bootstrap against `clusters/dev`; lab4t-web migrated to HelmRelease pulling from the registry; polling baseline | FLX-1..FLX-3, FLX-6 verified; lab4t-web live from registry image; rollback run recorded | NOT STARTED — **approval gate: cluster mutation (flux bootstrap, HelmRelease apply)** |
 | M3 | Runner on Bigmac + reusable publish workflow; lab4t-web end-to-end; AUTH-4 feasibility verified (can `container`/podman present the OIDC-exchanged credential? if not, AUTH-2 fallback stands and AUTH-4 is descoped or deferred) | Merge to main → build → push (digest logged, auth per AUTH-4/2) → bump commit → Flux converges → gateway-verified live page; IMG-1..3, RUN-1 acceptance recorded | NOT STARTED — **approval gate: runner service install on Bigmac** |
 | M4 | Webhook acceleration: notification receiver + `hooks.lab4t.xyz` vhost + GitHub webhook | FLX-4 recorded (< 30s merge→reconcile), FLX-5 verified with receiver disabled | NOT STARTED — **approval gate: Macaddy vhost + cluster Service exposure** |
@@ -254,6 +254,20 @@ its natural credential style).
     forward serve the new vhosts once added in Macaddy with their target
     backends (vhost creation is user-owned). No new port-forwards. Rejected:
     new router forwards (unnecessary).
+18. **Registry install: GitHub release binary, not brew** (2026-12-07) —
+    CORRECTS decision 2's install vehicle ("single homebrew-core binary"):
+    the homebrew `zot` formula is an unrelated project ("Lightweight coding
+    agent harness", zot.sh, v0.5.0) — a name collision caught by the user
+    when M1 started. Verified: formula desc/homepage, project-zot org repo
+    list (no tap), registry README (no brew instructions). The registry
+    installs from the pinned release asset `zot-darwin-arm64` (full build;
+    `-minimal` only if the REG-1 parity probe passes on it) plus
+    `zli-darwin-arm64`, into a dedicated directory (proposal:
+    `~/zot/{bin,config,data,logs}` with a user LaunchAgent on absolute
+    paths — no sudo, no brew-prefix collision). Decision 2's software choice
+    stands; only its install vehicle was wrong. Rejected: brew formula
+    (does not exist for the registry), build-from-source (release binaries
+    are official and versioned; source build only if an asset misbehaves).
 
 ## 5. Open questions — all resolved (2026-12-07, issue #1 comments)
 
@@ -263,8 +277,9 @@ its natural credential style).
    CNAMEs for `registry` and `hooks`; the existing :8443 listener + router
    forward serve the new vhosts — no new port-forwards.
 3. ~~Zot vs distribution~~ — **resolved** by decision 11 (zot's native auth
-   story settles it). Sub-verification stays in M1: brew v2.1.24 feature parity
-   with the documented `openid`/`apikey`/`bearer.oidc`/`accessControl` stanzas.
+   story settles it). Sub-verification stays in M1: release v2.1.24 feature
+   parity with the documented `openid`/`apikey`/`bearer.oidc`/`accessControl`
+   stanzas (install vehicle per decision 18).
 4. ~~Tag convention~~ — **resolved**: keep `:vN` + `:sha-<short>` (decision 14).
 5. ~~Swift project scope~~ — **resolved**: keelog-swift/TME get PR checks only
    (CI-2); no containerized surface (decision 15).
@@ -286,14 +301,20 @@ its natural credential style).
   .3/.4), Debian 13 trixie arm64, containerd 2.3.4, node VMs run under Apple
   container runtime. Flux v2.10.1 in-cluster, helm-controller ready,
   **`bootstrapped: false`, no GitRepository sources** — greenfield GitOps.
-- **zot:** homebrew-core formula exists (API 200); latest v2.1.24 with
-  darwin-arm64 assets. `registry` (distribution) has no brew formula (404).
+- **zot:** the homebrew-core formula `zot` is an **unrelated coding-agent
+  harness** (verified via formula desc/homepage, 2026-12-07: "Lightweight
+  coding agent harness written in Go", zot.sh, v0.5.0) — a name collision,
+  NOT the registry (decision 18). The registry (`project-zot/zot`) has no brew
+  formula and no official tap (org repo list verified); latest release v2.1.24
+  ships `zot-darwin-arm64` (full, ~195MB) / `zot-darwin-arm64-minimal` (~78MB)
+  plus `zli-darwin-arm64`. `registry` (distribution) also has no brew formula
+  (404).
   **Docs domains:** `zotregistry.io` has lapsed (parked spam site — do not
   follow its links); authoritative material is the GitHub repo's `examples/`
   dir (fetched 2026-12-07 from `main`: `README-COMBINED-AUTHENTICATION.md`,
   `README-OIDC-WORKLOAD-IDENTITY.md`, `config-policy.json`,
   `config-anonymous-authz.json`, `config-openid-google-credentials.json`,
-  `config-bearer-auth.json`). Feature parity of brew v2.1.24 with `main`
+  `config-bearer-auth.json`). Feature parity of release v2.1.24 with `main`
   docs is an M1 verification item (REG-1), not an assumption.
 - **Zot auth facts (from repo examples, 2026-12-07):** combined auth is
   documented first-class (htpasswd/ldap + bearer + openid + apikey + mtls
