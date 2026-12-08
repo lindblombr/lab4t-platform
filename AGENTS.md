@@ -69,14 +69,14 @@ introduce them; planned shape:
   Appendix A.
 - **brew's `zot` is NOT the registry** — the homebrew formula `zot` is an
   unrelated coding-agent harness (zot.sh). The OCI registry (project-zot/zot)
-  has no brew formula and no official tap; install the pinned GitHub release
-  binary (`zot-darwin-arm64` + `zli-darwin-arm64`) into a dedicated directory
-  (SPEC decision 18). Lesson: verify a formula's identity (desc/homepage),
-  never just its existence.
+  has no brew formula and no official tap; it runs as an apple/container
+  container from `ghcr.io/project-zot/zot` (digest-pinned, loopback-only port
+  publish, SPEC decisions 18–19). Lesson: verify a formula's identity (desc/
+  homepage), never just its existence.
 - **zot feature parity is a version question** — the auth stanzas
   (`openid`/`apikey`/`bearer.oidc`/`accessControl`) are verified against
-  `main` docs/source, not yet against the installed release binary. REG-1
-  gates this at M1; never assume the installed version has them.
+  `main` docs/source, not yet against the running image. REG-1 gates this at
+  M1; never assume the installed version has them.
 - **Google redirect URIs are origin-exact** — zot builds
   `<externalURL>/zot/auth/callback/<provider>`; a port mismatch (`:8443`) or
   trailing-slash difference breaks the flow. Set `http.externalURL` to
