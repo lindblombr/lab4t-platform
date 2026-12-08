@@ -1,6 +1,6 @@
 # lab4t-platform — CI/CD & Delivery Specification
 
-**Version:** 0.2.1 · **Date:** 2026-12-07 · **Status:** draft — repo created public 2026-12-07 (decision 13); auth design settled (v0.2.0); no implementation yet · **Platform:** lab4t fleet — macOS 27 arm64 (MacBook Air dev host, Mac Studio "Bigmac" build/cluster host), kiac v0.14.0 Kubernetes (kiac-dev, 3 nodes), GitHub (lindblombr)
+**Version:** 0.3.0 · **Date:** 2026-12-07 · **Status:** active — M0 closed (decisions 1–17, open questions resolved in issue #1); M1 in progress (zot install user-led on Bigmac); no cluster changes yet · **Platform:** lab4t fleet — macOS 27 arm64 (MacBook Air dev host, Mac Studio "Bigmac" build/cluster host), kiac v0.14.0 Kubernetes (kiac-dev, 3 nodes), GitHub (lindblombr)
 
 ## 1. Vision & scope
 
@@ -130,8 +130,8 @@ its natural credential style).
 
 | M | Scope | Exit criteria | Status |
 |---|---|---|---|
-| M0 | Decisions locked; repo created (name confirmed); repo populated with SPEC.md, AGENTS.md, `clusters/dev/` skeleton; remaining open questions (§5) resolved | Repo exists, SPEC active, decision log entries 1–12 accepted | IN PROGRESS — repo `lab4t-platform` created **public** 2026-12-07 (decision 13); SPEC v0.2.1 + AGENTS.md + `clusters/dev/` skeleton pushed; remains: open questions 4–6 (Macaddy vhosts are user-owned per 2026-12-07) |
-| M1 | Registry live on Bigmac with full auth chain: zot installed (brew, pinned, feature-verified per REG-1), launchd service, Google OAuth client registered, `openid` SSO, API keys issued, accessControl policies per AUTH-3, TLS via Macaddy `registry.lab4t.xyz` vhost, node containerd trust established | REG-1..REG-3 + AUTH-1..AUTH-3, AUTH-6 acceptance runs recorded: SSO login works, API-key push from Bigmac works, anonymous push rejected, anonymous read of `lab4t-web/**` succeeds from a node while an internal repo's anonymous read fails, pulls succeed on all 3 nodes and survive node restart, zui presence (or documented absence) recorded | NOT STARTED — **approval gate: brew install on Bigmac, Google Cloud Console OAuth client, Macaddy vhost change, launchd service, DNS record** |
+| M0 | Decisions locked; repo created (name confirmed); repo populated with SPEC.md, AGENTS.md, `clusters/dev/` skeleton; remaining open questions (§5) resolved | Repo exists, SPEC active, decision log entries 1–17 accepted | DONE 2026-12-07 — repo created public (decision 13); SPEC v0.3.0 + AGENTS.md + skeleton pushed; open questions resolved in issue #1 comments; SPEC activated by the v0.3.0 change set |
+| M1 | Registry live on Bigmac with full auth chain: zot installed (brew, pinned, feature-verified per REG-1), launchd service, Google OAuth client registered, `openid` SSO, API keys issued, accessControl policies per AUTH-3, TLS via Macaddy `registry.lab4t.xyz` vhost, node containerd trust established | REG-1..REG-3 + AUTH-1..AUTH-3, AUTH-6 acceptance runs recorded: SSO login works, API-key push from Bigmac works, anonymous push rejected, anonymous read of `lab4t-web/**` succeeds from a node while an internal repo's anonymous read fails, pulls succeed on all 3 nodes and survive node restart, zui presence (or documented absence) recorded | IN PROGRESS — zot install user-led on Bigmac (2026-12-07, issue #2); remains: REG-1 feature-parity check, zot.json, launchd service, Google redirect URIs, vhost + CNAME (user-owned per decision 17), node resolution, acceptance runs. **Approval gates:** Google Cloud Console OAuth client, Macaddy vhost change (user), launchd service, DNS record (user) |
 | M2 | Flux bootstrap against `clusters/dev`; lab4t-web migrated to HelmRelease pulling from the registry; polling baseline | FLX-1..FLX-3, FLX-6 verified; lab4t-web live from registry image; rollback run recorded | NOT STARTED — **approval gate: cluster mutation (flux bootstrap, HelmRelease apply)** |
 | M3 | Runner on Bigmac + reusable publish workflow; lab4t-web end-to-end; AUTH-4 feasibility verified (can `container`/podman present the OIDC-exchanged credential? if not, AUTH-2 fallback stands and AUTH-4 is descoped or deferred) | Merge to main → build → push (digest logged, auth per AUTH-4/2) → bump commit → Flux converges → gateway-verified live page; IMG-1..3, RUN-1 acceptance recorded | NOT STARTED — **approval gate: runner service install on Bigmac** |
 | M4 | Webhook acceleration: notification receiver + `hooks.lab4t.xyz` vhost + GitHub webhook | FLX-4 recorded (< 30s merge→reconcile), FLX-5 verified with receiver disabled | NOT STARTED — **approval gate: Macaddy vhost + cluster Service exposure** |
@@ -232,27 +232,44 @@ its natural credential style).
     registry credentials live in zot's local config / GitHub encrypted secrets
     / runner config only (AUTH-6). Rejected: private (agent-proposed default —
     overridden by the user).
+14. **Tag convention: `:vN` + `:sha-<short>`** (2026-12-07) — user-confirmed
+    (issue #1, Q4). Human tag for continuity with the fleet's existing
+    convention; immutable sha tag for rollback and forensics (IMG-2 as
+    drafted). `clusters/` manifests reference `:vN`; the digest is recorded in
+    the publish run log. Rejected: digest-only pins in `clusters/` (breaks the
+    `:vN` continuity and makes bump commits unreadable).
+15. **Swift projects: checks only, no containerized surface** (2026-12-07) —
+    user-confirmed (issue #1, Q5). keelog-swift/TME PR checks run on the
+    self-hosted runner (CI-2); no images, no publish pipeline. Reopens only as
+    a SPEC amendment if a containerized surface appears (e.g. a docs site).
+16. **Webhook approach for M4: public `hooks.lab4t.xyz`** (2026-12-07) —
+    user preference (issue #1, Q6). GitHub webhook → notification-controller
+    receiver via Macaddy vhost (FLX-4 as drafted); polling stays the
+    load-bearing baseline (FLX-3/FLX-5). Rejected: LAN-only receiver with
+    runner-triggered reconcile (viable fallback, unnecessary — the DDNS edge
+    already serves lab4t.xyz from the internet).
+17. **DNS/edge for registry + hooks: Cloudflare CNAMEs, existing :8443
+    listener** (2026-12-07) — user-confirmed (issue #1, Q2): user creates
+    CNAMEs for `registry` and `hooks`; the existing listener on :8443 + router
+    forward serve the new vhosts once added in Macaddy with their target
+    backends (vhost creation is user-owned). No new port-forwards. Rejected:
+    new router forwards (unnecessary).
 
-## 5. Open questions (resolve before/at M0 close)
+## 5. Open questions — all resolved (2026-12-07, issue #1 comments)
 
 1. ~~Repo name~~ — **resolved**: `lab4t-platform` (decision 10).
-2. ~~Off-LAN registry access~~ — **resolved in direction**: in scope behind the
-   AUTH chain (decision 11); M1 verification makes it real. Remaining sub-choice:
-   whether the `registry.lab4t.xyz` DNS record + router/port-forward exist for
-   off-LAN reach today (the :8443 path already serves lab4t.xyz — confirm the
-   same forward covers the new vhost, or add a Cloudflare record).
+2. ~~Off-LAN registry access~~ — **resolved**: in scope behind the AUTH chain
+   (decision 11). Sub-choice resolved (decision 17): user creates Cloudflare
+   CNAMEs for `registry` and `hooks`; the existing :8443 listener + router
+   forward serve the new vhosts — no new port-forwards.
 3. ~~Zot vs distribution~~ — **resolved** by decision 11 (zot's native auth
    story settles it). Sub-verification stays in M1: brew v2.1.24 feature parity
    with the documented `openid`/`apikey`/`bearer.oidc`/`accessControl` stanzas.
-4. **lab4t-web tag convention:** keep `:vN` human tags alongside `:sha-`
-   (IMG-2 assumes yes), or move clusters/ to digest-pinned references only?
-5. **Swift project scope:** keelog-swift/TME are macOS apps, not containerized
-   — CI-2 covers their *checks* only. Confirm no containerized surface is
-   wanted for them (e.g. a docs site container).
-6. **Webhook receiver exposure** (M4): `hooks.lab4t.xyz` on the public DDNS
-   hostname vs a LAN-only vhost — GitHub's webhook POSTs come from the internet,
-   so LAN-only means M4 becomes "runner triggers `flux reconcile` via
-   kubeconfig" instead.
+4. ~~Tag convention~~ — **resolved**: keep `:vN` + `:sha-<short>` (decision 14).
+5. ~~Swift project scope~~ — **resolved**: keelog-swift/TME get PR checks only
+   (CI-2); no containerized surface (decision 15).
+6. ~~Webhook exposure~~ — **resolved**: webhook approach, public
+   `hooks.lab4t.xyz` (decision 16); polling remains the load-bearing baseline.
 7. ~~Repo visibility~~ — **resolved**: public (2026-12-07, decision 13).
 
 ## Appendix A — verified environment facts (2026-12-07)
