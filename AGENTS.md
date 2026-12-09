@@ -9,9 +9,9 @@
 
 The lab4t fleet's CI/CD & delivery platform: a local Zot OCI registry on
 Bigmac, Flux GitOps for the kiac-dev cluster (`clusters/dev/`), and GitHub
-Actions PR-check/publish pipelines. Normative spec: `SPEC.md` (v0.2.1,
-draft — M0). This repo is infrastructure, not a product: no product page,
-no end-user binaries.
+Actions PR-check/publish pipelines. Normative spec: `SPEC.md` (v0.4.0,
+active — M0/M1 landed, M3 in progress). This repo is infrastructure, not a
+product: no product page, no end-user binaries.
 
 ## The rules (from the framework standard)
 
@@ -57,8 +57,9 @@ introduce them; planned shape:
 | `SPEC.md` | The normative specification (REG/AUTH/IMG/FLX/CI/RUN/GOVMAP requirements, milestones M0–M6, decision log, verified-facts appendix) |
 | `AGENTS.md` | This file |
 | `clusters/dev/` | Flux GitOps source for kiac-dev — HelmReleases + app config land here at M2 (skeleton for now) |
-| `.github/workflows/` | M3+: reusable publish workflow + PR-check workflows |
-| `scripts/registry/run-zot.sh` | Registry container manager (M1, decisions 19–20): `seed-secrets`, `render`, `run`, `boot-start` (LaunchAgent entry), `stop`, `status`, `logs`. Runs on Bigmac. Runner-registration scripts land at M3. |
+| `.github/workflows/publish.yml` | Reusable publish workflow (`workflow_call`, decision 21): build linux/arm64 on the Bigmac runner → push `:vN` + `:sha-<short>` → open the bump PR. Callers: thin `publish.yml` in each project repo (lab4t-web first). PR-check workflows land at M5. |
+| `scripts/registry/run-zot.sh` | Registry container manager (M1, decisions 19–20): `seed-secrets`, `render`, `run`, `boot-start` (LaunchAgent entry), `stop`, `status`, `logs`. Runs on Bigmac. |
+| `scripts/clusters/bump-pr.sh` | Opens the bump PR in this repo from a publish run (decision 21) — `gh api` with the caller-repo fine-grained PAT; never a direct push (GOVMAP-2). |
 | `docs/` | M1+: runbooks (registry setup, backup/prune, break-glass) |
 
 ## Known pitfalls
@@ -88,6 +89,12 @@ introduce them; planned shape:
 - **The historical deploy path is frozen, not extended** — `kiac load image`
   + workstation helm (how lab4t-web deploys today) is bootstrap/disaster-only
   once FLX-6 lands; don't fix bugs in it after M3.
+- **A reusable workflow's GITHUB_TOKEN is scoped to the CALLER repo** — it
+  cannot write cross-repo. That's why the bump is a PR opened with a
+  fine-grained PAT scoped to this repo (decision 21), never a direct commit.
+- **Runner jobs must stay user-scoped** — apple/container, the Keychain, and
+  the kubectl context are user-scoped on Bigmac; a root LaunchDaemon would
+  break `container build` (decision 22).
 
 ## Distribution
 

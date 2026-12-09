@@ -1,0 +1,177 @@
+# lab4t publish pipeline — reusable workflow (SPEC: CI-4, IMG-1..3, AUTH-2, decision 21)
+#
+# Called by a thin `.github/workflows/publish.yml` in each containerized project
+# repo (e.g. lindblombr/lab4t-web) on push to `main`. Builds linux/arm64 natively
+# on the Bigmac self-hosted runner, pushes `:vN` + `:sha-<short>` to the lab4t
+# registry, then opens a bump PR in lab4t-platform carrying the change
+# description forward (decision 21). The human merge of that bump PR is the
+# deploy confirmation (GOVMAP-2).
+#
+# Caller secrets required (all three):
+#   ZOT_USER / ZOT_PASSWORD  — zot API key created from the SSO'd UI (AUTH-2)
+#   PLATFORM_BUMP_PAT        — fine-grained PAT scoped to lindblombr/lab4t-platform
+#                              (Contents: write, Pull requests: write), with expiry
+#
+# First-run verification items (M3 acceptance, issue #4): zot API-key login shape,
+# `container build --platform` with the store output, digest via manifest HEAD,
+# accessControl accepting the API-key identity for create on the project repos.
+
+name: publish
+
+on:
+  workflow_call:
+    inputs:
+      image:
+        description: "Registry repo name (convention: the project repo name)"
+        required: true
+        type: string
+      containerfile:
+        required: false
+        type: string
+        default: "Containerfile"
+      registry:
+        required: false
+        type: string
+        default: "registry.lab4t.xyz"
+      prebuild:
+        description: "Repo-specific build prep (staging, sibling checkouts, …). Runs before the build."
+        required: false
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    runs-on: [self-hosted, lab4t, bigmac]
+    environment: production
+    steps:
+      - name: Checkout project repo
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Prebuild (repo-specific)
+        env:
+          PREBUILD: ${{ inputs.prebuild }}
+        run: |
+          set -eu
+          if [ -n "$PREBUILD" ]; then bash -c "$PREBUILD"; fi
+
+      - name: Compute next tag (registry is the source of truth)
+        env:
+          REGISTRY: ${{ inputs.registry }}
+          IMAGE: ${{ inputs.image }}
+          ZOT_USER: ${{ secrets.ZOT_USER }}
+          ZOT_PASSWORD: ${{ secrets.ZOT_PASSWORD }}
+        run: |
+          set -eu
+          tags=$(curl -fsS -u "$ZOT_USER:$ZOT_PASSWORD" "https://$REGISTRY/v2/$IMAGE/tags/list" \
+                 | jq -r '.tags[]?' 2>/dev/null || true)
+          max=$(printf '%s\n' "$tags" | grep -E '^v[0-9]+$' | sed 's/^v//' | sort -n | tail -1 || true)
+          next=$(( ${max:-0} + 1 ))
+          echo "TAG=v$next" >> "$GITHUB_ENV"
+          echo "Next tag: v$next (registry max: v${max:-0})"
+
+      - name: Build (linux/arm64, native)
+        env:
+          REGISTRY: ${{ inputs.registry }}
+          IMAGE: ${{ inputs.image }}
+          CONTAINERFILE: ${{ inputs.containerfile }}
+        run: |
+          set -eu
+          SHORT="${GITHUB_SHA:0:7}"
+          echo "SHA_TAG=sha-$SHORT" >> "$GITHUB_ENV"
+          container build --platform linux/arm64 -f "$CONTAINERFILE" \
+            -t "$REGISTRY/$IMAGE:$TAG" -t "$REGISTRY/$IMAGE:sha-$SHORT" .
+
+      - name: Registry login (password via stdin — never argv)
+        env:
+          REGISTRY: ${{ inputs.registry }}
+          ZOT_USER: ${{ secrets.ZOT_USER }}
+          ZOT_PASSWORD: ${{ secrets.ZOT_PASSWORD }}
+        run: |
+          set -eu
+          printf '%s' "$ZOT_PASSWORD" | container registry login --password-stdin -u "$ZOT_USER" "$REGISTRY"
+
+      - name: Push both tags + record digest
+        env:
+          REGISTRY: ${{ inputs.registry }}
+          IMAGE: ${{ inputs.image }}
+          ZOT_USER: ${{ secrets.ZOT_USER }}
+          ZOT_PASSWORD: ${{ secrets.ZOT_PASSWORD }}
+        run: |
+          set -eu
+          container image push "$REGISTRY/$IMAGE:$TAG"
+          container image push "$REGISTRY/$IMAGE:$SHA_TAG"
+          digest=$(curl -fsSI -u "$ZOT_USER:$ZOT_PASSWORD" \
+                   -H 'Accept: application/vnd.oci.image.index.v1+json,application/vnd.docker.distribution.manifest.list.v2+json' \
+                   "https://$REGISTRY/v2/$IMAGE/manifests/$TAG" \
+                   | tr -d '\r' | sed -n 's/^[Dd]ocker-[Cc]ontent-[Dd]igest: //p')
+          [ -n "$digest" ] || { echo "::error::digest resolution failed after push"; exit 1; }
+          echo "DIGEST=$digest" >> "$GITHUB_ENV"
+          {
+            echo "### Published `$IMAGE` `$TAG`"
+            echo "- ref: `$REGISTRY/$IMAGE:$TAG` (+ `$SHA_TAG`)"
+            echo "- digest: `$digest`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Change description carry-over
+        env:
+          REGISTRY: ${{ inputs.registry }}
+          IMAGE: ${{ inputs.image }}
+          PLATFORM_REPO: lindblombr/lab4t-platform
+        run: |
+          set -eu
+          rec="https://raw.githubusercontent.com/$PLATFORM_REPO/main/clusters/dev/apps/$IMAGE/image.yaml"
+          prev_sha=$(curl -fsS "$rec" 2>/dev/null | sed -n 's/^source: [^@]*@\([0-9a-fA-F]*\).*$/\1/p' || true)
+          {
+            echo "## $IMAGE $TAG — published from $GITHUB_REPOSITORY@${GITHUB_SHA:0:7}"
+            echo ""
+            echo "- ref: `$REGISTRY/$IMAGE:$TAG` + `$SHA_TAG`"
+            echo "- digest: `$DIGEST`"
+            echo "- run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+            echo ""
+            if [ -n "$prev_sha" ]; then
+              echo "### Commits since last publish (`$prev_sha`)"
+              echo ""
+              git log --oneline "${prev_sha}..HEAD" | sed 's/^/- /'
+            else
+              echo "### Commits since last publish"
+              echo ""
+              echo "(no previous record — last 5 commits:)"
+              echo ""
+              git log --oneline -5 | sed 's/^/- /'
+            fi
+          } > changelog.md
+
+      - name: Checkout lab4t-platform (bump script)
+        uses: actions/checkout@v4
+        with:
+          repository: lindblombr/lab4t-platform
+          ref: main
+          path: .platform
+          persist-credentials: false
+
+      - name: Open bump PR in lab4t-platform
+        env:
+          GH_TOKEN: ${{ secrets.PLATFORM_BUMP_PAT }}
+          PLATFORM_REPO: lindblombr/lab4t-platform
+          IMAGE: ${{ inputs.image }}
+          RUN_URL: ${{ github.server.url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -eu
+          rec="https://raw.githubusercontent.com/$PLATFORM_REPO/main/clusters/dev/apps/$IMAGE/image.yaml"
+          prev_tag=$(curl -fsS "$rec" 2>/dev/null | sed -n 's/^tag: //p' || true)
+          IMAGE_PATH="clusters/dev/apps/$IMAGE" \
+          IMAGE="$IMAGE" \
+          TAG_OLD="${prev_tag:-}" \
+          TAG_NEW="$TAG" \
+          DIGEST="$DIGEST" \
+          SOURCE_REPO="$GITHUB_REPOSITORY" \
+          SOURCE_SHA="$GITHUB_SHA" \
+          REGISTRY="$REGISTRY" \
+          RUN_URL="$RUN_URL" \
+          BODY_FILE="changelog.md" \
+            bash .platform/scripts/clusters/bump-pr.sh

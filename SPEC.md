@@ -1,6 +1,6 @@
 # lab4t-platform — CI/CD & Delivery Specification
 
-**Version:** 0.3.0 · **Date:** 2026-12-07 · **Status:** active — M0 closed (decisions 1–17, open questions resolved in issue #1); M1 in progress (zot install user-led on Bigmac; install vehicle per decisions 18–19: apple/container image); no cluster changes yet · **Platform:** lab4t fleet — macOS 27 arm64 (MacBook Air dev host, Mac Studio "Bigmac" build/cluster host), kiac v0.14.0 Kubernetes (kiac-dev, 3 nodes), GitHub (lindblombr)
+**Version:** 0.4.0 · **Date:** 2026-12-08 · **Status:** active — M0 closed (decisions 1–17); M1 registry LIVE in auth mode (verified 2026-12-09, acceptance runs outstanding in #2); M3 in progress (runner registered & idle; publish pipeline drafted — decisions 21–22); no cluster changes yet · **Platform:** lab4t fleet — macOS 27 arm64 (MacBook Air dev host, Mac Studio "Bigmac" build/cluster host), kiac v0.14.0 Kubernetes (kiac-dev, 3 nodes), GitHub (lindblombr)
 
 ## 1. Vision & scope
 
@@ -79,7 +79,7 @@ its natural credential style).
 |---|---|---|
 | IMG-1 | MUST | Post-merge (push to `main`) of a containerized project triggers a build on a self-hosted runner: `linux/arm64`, native (no qemu emulation), from the project's Containerfile/Dockerfile at the merged commit. Verified: run log shows the merged SHA and an arm64 manifest. |
 | IMG-2 | MUST | Every pushed image carries **two tags**: a human tag (`:vN`, mutable, for continuity with existing fleet convention) and an immutable `:sha-<short>` tag; the push step records the digest in the run log. Verified: digest retrievable from registry API for the run. |
-| IMG-3 | MUST | The publishing workflow commits the tag bump into this repo's `clusters/` tree using the workflow's `GITHUB_TOKEN` (`permissions: contents: write`) — the cluster is never given write access to GitHub, and no long-lived token is stored for this purpose. Registry-push auth follows AUTH-4 (preferred) / AUTH-2 (fallback). Verified: bump commit authored by `github-actions[bot]`, referencing the source repo + SHA. |
+| IMG-3 | MUST | The publishing workflow records the bump as a **pull request against this repo** (`clusters/dev/apps/<project>/image.yaml`, the single-file published-version record), opened by CI with a fine-grained PAT scoped to this repo (Contents: write, Pull requests: write, expiry set) stored as a secret in the caller repo (decision 21). The PR body carries the change description forward from the build/publish: tags, digest, source SHA, commits since the last publish, run URL. The workflow's `GITHUB_TOKEN` is caller-scoped and cannot write here; the cluster is never given GitHub write access. Registry-push auth follows AUTH-2 (API key; login shape is a first-run verification item) with AUTH-4 (OIDC workload identity) queued behind its feasibility check. Verified: bump PR opened by the pipeline, human-merged (GOVMAP-2), record updated. |
 | IMG-4 | MUST | Build tooling on Bigmac is `container build` (native, zero extra installs). The Air fallback is podman. `ko` MAY be used for pure-Go projects (mac-gateway) as a no-Dockerfile path. Docker/colima/podman-machine are NOT installed on Bigmac. |
 | IMG-5 | MUST | Images are built for `linux/arm64` only until a real amd64 need exists; multi-arch is a SPEC amendment, not a silent expansion. |
 | IMG-6 | MUST | No secrets (registry creds, tokens) appear in workflow logs or committed files; runner credentials are stored as GitHub encrypted secrets / runner config only (SAFETY-2, AUTH-6). |
@@ -102,7 +102,7 @@ its natural credential style).
 |---|---|---|
 | CI-1 | MUST | PR checks run on **hosted** `ubuntu-latest` for Linux-buildable projects (lab4t-web, mac-gateway, gameslop): lint + tests, no secrets beyond repo-scoped `GITHUB_TOKEN` read. Free tier covers the fleet's volume. |
 | CI-2 | MUST | PR checks for macOS/Swift projects (keelog-swift, teach-me-everything) run on the **self-hosted** Bigmac runner (arm64-native, free — hosted macOS minutes would cost money). Verified: a PR on keelog-swift runs `make test`/`make eval` on the runner. |
-| CI-3 | MUST | Self-hosted runners execute **only** for trusted events: private-repo pushes/PRs and `main`. Public repos (lab4t-framework) never run self-hosted jobs — fork safety. Enforced by `runs-on` labels + branch/repo policy in the reusable workflow. |
+| CI-3 | MUST | Self-hosted runners execute **only** for owner-owned repositories (`lindblombr/*` — the whole fleet; decision 22): pushes/tags on `main`, and PR events guarded to same-repo heads (`pull_request.head.repo.full_name == github.repository` — fork PRs skip self-hosted jobs). A repository that ever accepts outside contributions never runs self-hosted jobs. Enforced by `runs-on` labels + caller-side guards; GitHub's first-time-contributor approval flow is the backstop. |
 | CI-4 | MUST | The publish pipeline is a **reusable workflow** (`workflow_call`) in this repo; project repos carry a thin `.github/workflows/publish.yml` that calls it with inputs (image name, Containerfile path, tags). Project-specific logic (tests) stays in the project's check workflow. |
 | CI-5 | MUST | Publish runs only on `main` (post-merge) or on tags, gated by a GitHub environment (`production`) — the environment's required-reviewer setting, if enabled, is an additional human gate; with it disabled, merge = approval per §2.7. |
 | CI-6 | SHOULD | Check workflows record evidence the SPEC flow expects: test counts / pass state posted in the PR (job summary or comment). |
@@ -112,7 +112,7 @@ its natural credential style).
 
 | ID | Level | Requirement |
 |---|---|---|
-| RUN-1 | MUST | A self-hosted GitHub Actions runner runs on Bigmac as a launchd service (restart on boot/crash), labeled `lab4t`, `macos`, `arm64`, `bigmac`. Verified: job dispatched from a private repo lands on it. **Approval gate: service install on Bigmac.** |
+| RUN-1 | MUST | A self-hosted GitHub Actions runner runs on Bigmac as a user LaunchAgent (restart on boot/login), labeled `lab4t` + `bigmac` (GitHub adds `self-hosted`, `macOS`, `ARM64` automatically); jobs pin `runs-on: [self-hosted, lab4t, bigmac]`. User-scoped (not a root daemon) because apple/container, the Keychain, and the kubectl context are user-scoped. Registration is per-repo (GitHub has no account-level runners); first instance: `bigmac-lab4t-web` (2026-12-09, v2.338.2, online/idle). Verified: runner online; first job lands with the M3 pipeline. **Approval gate: service install on Bigmac.** |
 | RUN-2 | SHOULD | Bigmac is the primary runner (always-on, native arm64, has `container` for builds, kubeconfig for break-glass). The Air MAY register as a secondary `air` runner for when Bigmac is busy; the Air must not be the only runner for any required job. |
 | RUN-3 | MUST | Runner registration uses a short-lived registration token; the runner config (`.runner`, `.credentials`) never leaves Bigmac and is never committed (SAFETY-2, AUTH-6). |
 | RUN-4 | SHOULD | The runner host has headroom for builds: documented disk/memory budget, and `container system prune`-style hygiene in a monthly runbook entry. |
@@ -122,7 +122,7 @@ its natural credential style).
 | ID | Level | Requirement |
 |---|---|---|
 | GOVMAP-1 | MUST | This SPEC conforms to the lab4t framework standard (SPEC-1..3, FLOW-1..7): repo with confirmed name (`lab4t-platform`, confirmed 2026-12-07), SPEC-first, PR flow, product surface N/A (platform repo — no user-facing product page; it MAY be linked from the lab4t index as a `section: pages` entry), AGENTS.md in-repo. |
-| GOVMAP-2 | MUST | DEPLOY-2 (deploy requires explicit confirmation) is amended for GitOps-managed apps: **the reviewed-and-merged PR is the confirmation**. The amendment is recorded here and in the framework change-flow doc; break-glass manual deploys still require the exact-commands-shown-first loop (SAFETY-1). |
+| GOVMAP-2 | MUST | DEPLOY-2 (deploy requires explicit confirmation) is amended for GitOps-managed apps: **the reviewed-and-merged PR is the confirmation**. For publish-pipeline deploys the confirming PR is the **bump PR** in this repo (decision 21): merging it is the deploy confirmation. The amendment is recorded here and in the framework change-flow doc; break-glass manual deploys still require the exact-commands-shown-first loop (SAFETY-1). |
 | GOVMAP-3 | MUST | GOV-9/10 (lab4t-web image pipeline with user confirmation) is superseded for lab4t-web by FLX-6/CI-5 once M3 lands; until then the old path remains and `kiac load image` stays available. |
 | GOVMAP-4 | MUST | SAFETY-1/2/3 apply unchanged: live-system mutations (registry config, Google OAuth client, flux bootstrap, Macaddy vhosts, runner install) are proposed with exact commands and approved before execution; secrets never committed; lessons learned get written back into this SPEC. |
 
@@ -131,9 +131,9 @@ its natural credential style).
 | M | Scope | Exit criteria | Status |
 |---|---|---|---|
 | M0 | Decisions locked; repo created (name confirmed); repo populated with SPEC.md, AGENTS.md, `clusters/dev/` skeleton; remaining open questions (§5) resolved | Repo exists, SPEC active, decision log entries 1–17 accepted | DONE 2026-12-07 — repo created public (decision 13); SPEC v0.3.0 + AGENTS.md + skeleton pushed; open questions resolved in issue #1 comments; SPEC activated by the v0.3.0 change set |
-| M1 | Registry live on Bigmac with full auth chain: zot running as an apple/container image (digest-pinned `ghcr.io/project-zot/zot:v2.1.24`, loopback publish, per REG-1/decision 19, feature-verified), launchd-wrapped `container start`, Google OAuth client registered, `openid` SSO, API keys issued, accessControl policies per AUTH-3, TLS via Macaddy `registry.lab4t.xyz` vhost, node containerd trust established | REG-1..REG-3 + AUTH-1..AUTH-3, AUTH-6 acceptance runs recorded: SSO login works, API-key push from Bigmac works, anonymous push rejected, anonymous read of `lab4t-web/**` succeeds from a node while an internal repo's anonymous read fails, pulls succeed on all 3 nodes and survive node restart, zui presence (or documented absence) recorded | IN PROGRESS — zot install user-led on Bigmac (2026-12-07, issue #2); remains: REG-1 feature-parity check, zot.json, launchd service, Google redirect URIs, vhost + CNAME (user-owned per decision 17), node resolution, acceptance runs. **Approval gates:** Google Cloud Console OAuth client, Macaddy vhost change (user), launchd service, DNS record (user) |
+| M1 | Registry live on Bigmac with full auth chain: zot running as an apple/container image (digest-pinned `ghcr.io/project-zot/zot:v2.1.24`, loopback publish, per REG-1/decision 19, feature-verified), launchd-wrapped `container start`, Google OAuth client registered, `openid` SSO, API keys issued, accessControl policies per AUTH-3, TLS via Macaddy `registry.lab4t.xyz` vhost, node containerd trust established | REG-1..REG-3 + AUTH-1..AUTH-3, AUTH-6 acceptance runs recorded: SSO login works, API-key push from Bigmac works, anonymous push rejected, anonymous read of `lab4t-web/**` succeeds from a node while an internal repo's anonymous read fails, pulls succeed on all 3 nodes and survive node restart, zui presence (or documented absence) recorded | IN PROGRESS (nearly complete) — registry LIVE 2026-12-09 (user-led): zot container running the pinned image, auth mode verified externally (GET /v2/ → 401 + `WWW-Authenticate: Basic`; LE cert CN=registry.lab4t.xyz via Macaddy; digest pinned; session keys persisted); run script + user LaunchAgent pattern proven. Remaining: acceptance runs recorded in #2 — browser SSO, API-key push from Bigmac, kiac node pull + REG-2 bridge override, zui presence |
 | M2 | Flux bootstrap against `clusters/dev`; lab4t-web migrated to HelmRelease pulling from the registry; polling baseline | FLX-1..FLX-3, FLX-6 verified; lab4t-web live from registry image; rollback run recorded | NOT STARTED — **approval gate: cluster mutation (flux bootstrap, HelmRelease apply)** |
-| M3 | Runner on Bigmac + reusable publish workflow; lab4t-web end-to-end; AUTH-4 feasibility verified (can `container`/podman present the OIDC-exchanged credential? if not, AUTH-2 fallback stands and AUTH-4 is descoped or deferred) | Merge to main → build → push (digest logged, auth per AUTH-4/2) → bump commit → Flux converges → gateway-verified live page; IMG-1..3, RUN-1 acceptance recorded | NOT STARTED — **approval gate: runner service install on Bigmac** |
+| M3 | Runner on Bigmac + reusable publish workflow; lab4t-web end-to-end; AUTH-4 feasibility verified (can `container`/podman present the OIDC-exchanged credential? if not, AUTH-2 fallback stands and AUTH-4 is descoped or deferred) | Merge to main → build → push (digest logged, auth per AUTH-4/2) → bump commit → Flux converges → gateway-verified live page; IMG-1..3, RUN-1 acceptance recorded | IN PROGRESS — runner registered & idle 2026-12-09 (`bigmac-lab4t-web`, user LaunchAgent, v2.338.2); publish pipeline drafted (reusable workflow + bump-PR mechanism, decisions 21–22). Remaining: caller secrets in lab4t-web (ZOT_USER, ZOT_PASSWORD, PLATFORM_BUMP_PAT), first e2e run recorded, AUTH-4 feasibility, `production` environment gate. **Approval gate: the first e2e run pushes images and opens PRs — triggered by a merge to lab4t-web main; show commands before the first trigger** |
 | M4 | Webhook acceleration: notification receiver + `hooks.lab4t.xyz` vhost + GitHub webhook | FLX-4 recorded (< 30s merge→reconcile), FLX-5 verified with receiver disabled | NOT STARTED — **approval gate: Macaddy vhost + cluster Service exposure** |
 | M5 | Fleet adoption: PR-check matrix (CI-1/CI-2) + publish workflows for mac-gateway, gameslop; tap-formula PR automation (CI-7, MAY) | Each containerized project publishes via the reusable workflow; Swift PR checks green on runner | NOT STARTED |
 | M6 | Hardening: pull-through cache (REG-5), artifact publishing (REG-6), backup/prune runbook (REG-7), AUTH-7 CEL conditions, docs; `kiac load image` demoted in lab4t-web scripts/docs | REG-5..7 + AUTH-7 verified or explicitly descoped with decision-log entry | NOT STARTED |
@@ -309,6 +309,36 @@ its natural credential style).
     reading the Keychain directly (zot runs inside a Linux VM — the macOS
     Keychain is unreachable from the container; render-at-start is the
     bridge).
+21. **Bump = pull request via a scoped fine-grained PAT (user chose option
+    B + PR twist)** (2026-12-08) — the publish pipeline records each published
+    version as a **PR against this repo** editing the single-file record
+    `clusters/dev/apps/<project>/image.yaml`, with the change description
+    carried over from the build (tags, digest, source SHA, commits since the
+    last publish, run URL). Auth: fine-grained PAT scoped to this repo
+    (Contents: write, Pull requests: write, expiry set), stored as a secret in
+    the caller repo. Long-lived by nature — rotation is a documented chore;
+    the user accepted this trade-off explicitly. The human merge of the bump
+    PR is the deploy confirmation (GOVMAP-2) — this restores the review gate
+    that a direct push would have removed. Authorship is the PAT owner
+    (`lindblombr`), not `github-actions[bot]`; the PR body carries full
+    provenance. Note: the original IMG-3 premise (workflow's GITHUB_TOKEN
+    commits the bump here) is impossible — a reusable workflow's token is
+    scoped to the CALLER repo and cannot write cross-repo. Rejected: A
+    (runner-local direct push — no review gate), C (workflow_dispatch —
+    manual trigger or cross-repo auth), GITHUB_TOKEN direct commit (impossible).
+22. **CI-3 amended: self-hosted runners allowed for owner-owned repos**
+    (2026-12-08) — user decision ("they are all mine"): every `lindblombr/*`
+    repo may run self-hosted jobs, under the trusted-event rules in CI-3
+    (pushes/tags on `main` = owner-only writes; PR events guarded to
+    same-repo heads; outside-contribution repos never). Runners register
+    per-repo (GitHub has no account-level runners; reusable-workflow jobs
+    execute in the caller's context) — first instance `bigmac-lab4t-web`,
+    user-scoped LaunchAgent because apple/container, the Keychain, and the
+    kubectl context are user-scoped (a root daemon would break `container
+    build`). Rejected: the original CI-3 public-repo blanket ban (infeasible —
+    the whole fleet is public by convention and M3/M5 require self-hosted),
+    org-level runners (repo moves would touch tap formulas and product pages —
+    revisit at M5 if per-repo instances get unwieldy).
 
 ## 5. Open questions — all resolved (2026-12-07, issue #1 comments)
 
@@ -389,6 +419,21 @@ its natural credential style).
   repo examples + source). Render-path acceptance run recorded on the Air
   (bash 3.2, scratch Keychain account): auth + anonymous configs valid JSON,
   0600, secret absent from stdout/stderr; refusal path exits 1.
+- **CI/build facts (probes 2026-12-08/09):** Bigmac has python3, jq, gh, git,
+  curl. `container registry login --password-stdin -u <user> <server>` (secret
+  never in argv); `container build -f <path> -t <tag> --platform os/arch`
+  (default output `type=oci` → local store); `container image push <ref>`.
+  lab4t-web: `Containerfile` at root copies gitignored `build/site/` (needs
+  `make sync` = `python3 scripts/sync.py sources.yaml`); `make image` =
+  `container build -t lab4t-web:$(TAG) .` (bare name — CI builds
+  registry-qualified refs directly); sources.yaml requires 4 sibling repos
+  (mac-gateway/web, keelog-swift/site, teach-me-everything/site,
+  gameslop/site — none `optional`) → the CI prebuild clones them shallow.
+  Runner: v2.338.2 (`actions-runner-osx-arm64`), registered to lab4t-web,
+  LaunchAgent `com.lab4t.actions-runner.lab4t-web`, labels self-hosted/macOS/
+  ARM64/lab4t/bigmac. Registry live in auth mode: `GET /v2/` → 401 +
+  `WWW-Authenticate: Basic realm`; LE cert CN=registry.lab4t.xyz (notAfter
+  2027-03-08); zot digest pinned `sha256:d8e10654…`; session keys persisted.
 - **Macaddy (mac-gateway) auth facts (from its SPEC.md on Bigmac, 2026-12-07):**
   caddy-security plugin (custom build); A-1 Google/Apple/generic OIDC; A-3
   per-route/per-vhost auth `none|oidc|oauth2` with 401-for-API-routes
