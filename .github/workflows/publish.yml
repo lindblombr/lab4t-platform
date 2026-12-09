@@ -39,6 +39,17 @@ on:
         type: string
         default: ""
 
+    secrets:
+      ZOT_USER:
+        description: "zot API key username (created from the SSO'd UI, AUTH-2)"
+        required: true
+      ZOT_PASSWORD:
+        description: "zot API key value"
+        required: true
+      PLATFORM_BUMP_PAT:
+        description: "fine-grained PAT scoped to lab4t-platform (Contents + Pull requests write)"
+        required: true
+
 permissions:
   contents: read
 
@@ -159,6 +170,7 @@ jobs:
           GH_TOKEN: ${{ secrets.PLATFORM_BUMP_PAT }}
           PLATFORM_REPO: lindblombr/lab4t-platform
           IMAGE: ${{ inputs.image }}
+          REGISTRY: ${{ inputs.registry }}
           RUN_URL: ${{ github.server.url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           set -eu
