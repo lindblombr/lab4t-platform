@@ -43,7 +43,7 @@ set -euo pipefail
 ZOT_HOME="${ZOT_HOME:-$HOME/zot}"
 ZOT_IMAGE="${ZOT_IMAGE:-ghcr.io/project-zot/zot:v2.1.24}"
 ZOT_NAME="${ZOT_NAME:-zot}"
-ZOT_PUBLISH="${ZOT_PUBLISH:-127.0.0.1:5000:5000}"
+ZOT_PUBLISH="${ZOT_PUBLISH:-127.0.0.1:8675:8675}"
 ZOT_EXTERNAL_URL="${ZOT_EXTERNAL_URL:-https://registry.lab4t.xyz}"
 ZOT_ADMIN_EMAIL="${ZOT_ADMIN_EMAIL:-lindblombr@gmail.com}"
 ZOT_KC_ACCOUNT="${ZOT_KC_ACCOUNT:-zot-registry}"
@@ -51,7 +51,8 @@ KC_ID="lab4t-zot-google-client-id"
 KC_SECRET="lab4t-zot-google-client-secret"
 
 CONFIG_DIR="$ZOT_HOME/config"
-CONFIG="$CONFIG_DIR/zot.json"
+CONFIG="$CONFIG_DIR/config.json"
+SESSION_KEYS="$CONFIG_DIR/session-keys.json"
 DIGEST_FILE="$CONFIG_DIR/pinned.digest"
 RENDERED_MODE=""
 
@@ -101,22 +102,42 @@ render_config() {
   fi
   (umask 077
    if [ "$mode" = "auth" ]; then
+     HASH_KEY="$(openssl rand -hex 32)"
+     ENCRYPT_KEY="$(openssl rand -hex 16)"
+
+     cat > "$SESSION_KEYS" <<EOF
+{
+  "hashKey": "$HASH_KEY",
+  "encryptKey": "$ENCRYPT_KEY"
+}
+EOF
+
      cat > "$CONFIG" <<EOF
 {
   "distSpecVersion": "1.1.1",
   "storage": { "rootDirectory": "/var/lib/registry" },
+  "extensions": {
+    "search": {
+      "enable": true
+    },
+    "ui": {
+      "enable": true
+    }
+  },
   "http": {
     "address": "0.0.0.0",
-    "port": "5000",
+    "port": "8675",
     "externalURL": "${ZOT_EXTERNAL_URL}",
-    "realm": "lab4t-registry",
+    "realm": "${ZOT_EXTERNAL_URL}",
     "auth": {
       "openid": {
         "providers": {
           "google": {
+            "issuer": "https://accounts.google.com",
             "clientid": "${id}",
             "clientsecret": "${secret}",
-            "claimMapping": { "username": "email" }
+            "claimMapping": { "username": "email" },
+            "scopes": ["openid", "email"]
           }
         }
       },
@@ -129,9 +150,7 @@ render_config() {
           "policies": [
             { "users": ["${ZOT_ADMIN_EMAIL}"], "actions": ["read", "create", "update", "delete"] }
           ]
-        },
-        "lab4t-web/**": { "anonymousPolicy": ["read"] },
-        "gameslop/**": { "anonymousPolicy": ["read"] }
+        }
       },
       "adminPolicy": {
         "users": ["${ZOT_ADMIN_EMAIL}"],
@@ -148,12 +167,10 @@ EOF
   "storage": { "rootDirectory": "/var/lib/registry" },
   "http": {
     "address": "0.0.0.0",
-    "port": "5000",
+    "port": "8675",
     "realm": "lab4t-registry",
     "accessControl": {
       "repositories": {
-        "lab4t-web/**": { "anonymousPolicy": ["read"] },
-        "gameslop/**": { "anonymousPolicy": ["read"] },
         "tmp/**": { "anonymousPolicy": ["read", "create", "update"] },
         "**": {}
       }
